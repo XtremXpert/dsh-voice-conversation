@@ -45,6 +45,11 @@ signale. Elle est servie par `dsh-voice-tts` (`/assets/theme-full.wav`), avec
 une variante allégée pour la transcription (`theme-light.wav`). Instruments
 réels — timbales, chœur, harmonica grave, basse — rendus hors ligne.
 
+Trois variantes : `full` pendant la rédaction, `light` pendant la transcription,
+et `alert` — motif court et insistant — dès qu'une **approbation** attend une
+réponse. La page lit les événements `approval/asked` et `approval/decided` du
+journal de session : rien ne transite par le Host.
+
 Réglable dans la fiche du plugin : marche/arrêt, volume, et une écoute d'essai
 de huit secondes.
 

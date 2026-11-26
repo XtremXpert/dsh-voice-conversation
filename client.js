@@ -207,7 +207,8 @@ window.__ModuleLoader__.load({
           this.audio.preload = 'auto'
         }
         if (this.mode !== mode) {
-          this.audio.src = `${THEME_URL}/theme-${mode === 'light' ? 'light' : 'full'}.wav`
+          const variant = mode === 'light' ? 'light' : mode === 'alert' ? 'alert' : 'full'
+          this.audio.src = `${THEME_URL}/theme-${variant}.wav`
           this.mode = mode
         }
         this.audio.volume = Math.min(1, Math.max(0, settings.volume))
@@ -358,7 +359,7 @@ window.__ModuleLoader__.load({
         this.ctx = ctx
         this.sessionId = sessionId
         this.translate = translate ?? ((key, fallback) => fallback ?? key)
-        this.store = createStore({ phase: 'off', hint: '', level: 0 })
+        this.store = createStore({ phase: 'off', hint: '', level: 0, waiting: false })
         this.capture = null
         this.audio = null
         this.audioUrl = null
@@ -369,11 +370,12 @@ window.__ModuleLoader__.load({
         this.generation = 0
         this.lastEngine = null
         this.finishPlayback = null
+        this.waiting = false
         this.cue = new Cue()
         // Un seul endroit décide du son : la phase publiée par la boucle.
         this.unsubscribeCue = this.store.subscribe(() => {
           const phase = this.store.getSnapshot().phase
-          if (phase === 'thinking') this.cue.play('full')
+          if (phase === 'thinking') this.cue.play(this.waiting ? 'alert' : 'full')
           else if (phase === 'transcribing') this.cue.play('light')
           else this.cue.stop()
         })
@@ -405,7 +407,9 @@ window.__ModuleLoader__.load({
         this.#stopSpeaking()
         this.unsubscribe?.()
         this.unsubscribe = null
-        this.store.set({ phase: 'off', hint: '', level: 0 })
+        this.expecting = false
+        this.waiting = false
+        this.store.set({ phase: 'off', hint: '', level: 0, waiting: false })
         this.cue.dispose()
       }
 
@@ -446,8 +450,28 @@ window.__ModuleLoader__.load({
           if (entry?.type !== 'event') continue
           const event = entry.event
           if (event.type === 'assistant/message') { this.#captureReply(event); continue }
-          if (event.type === 'turn/end') { this.expecting = false; void this.#respond(this.lastReply); return }
+          // L'approbation attend une action humaine : le son doit le dire.
+          if (event.type === 'approval/asked') { this.#awaiting(true); continue }
+          if (event.type === 'approval/decided') { this.#awaiting(false); continue }
+          if (event.type === 'turn/end') {
+            this.expecting = false
+            this.#awaiting(false)
+            void this.#respond(this.lastReply)
+            return
+          }
         }
+      }
+
+      /**
+       * Signaler qu'une approbation attend une réponse.
+       * @param {boolean} value vrai tant que la décision n'est pas prise
+       */
+      #awaiting(value) {
+        if (this.waiting === value) return
+        this.waiting = value
+        this.store.set({ waiting: value })
+        if (value) this.cue.play('alert')
+        else if (this.phase === 'thinking') this.cue.play('full')
       }
 
       #captureReply(event) {
@@ -752,6 +776,7 @@ window.__ModuleLoader__.load({
       'state.thinking': 'L’agent réfléchit…',
       'state.speaking': 'Il répond…',
       'state.error': 'Erreur',
+      'state.awaiting': 'Approbation demandée',
       'action.interrupt': 'Interrompre',
       'action.stop': 'Arrêter',
       'button.enter': 'Passer en mode conversation',
@@ -785,6 +810,7 @@ window.__ModuleLoader__.load({
       const phase = useVoice ? useVoice((state) => state.phase) : 'off'
       const hint = useVoice ? useVoice((state) => state.hint) : ''
       const level = useVoice ? useVoice((state) => state.level) : 0
+      const waiting = useVoice ? useVoice((state) => state.waiting) === true : false
 
       const on = phase !== 'off'
       const label = on ? t('button.on') : t('button.off')
@@ -830,6 +856,15 @@ window.__ModuleLoader__.load({
         },
       }),
       label),
+
+      waiting && h('span', {
+        style: {
+          flexShrink: 1, minWidth: 0, maxWidth: '11em',
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          color: 'var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary))',
+        },
+        title: t('state.awaiting'),
+      }, t('state.awaiting')),
 
       phase !== 'off' && phase !== 'listening' && h('span', {
         style: {
@@ -924,6 +959,7 @@ window.__ModuleLoader__.load({
       'state.thinking': 'L’agent réfléchit…',
       'state.speaking': 'Il répond…',
       'state.error': 'Erreur',
+      'state.awaiting': 'Approbation demandée',
       'action.interrupt': 'Interrompre',
       'action.stop': 'Arrêter',
       'button.enter': 'Passer en mode conversation',
@@ -953,6 +989,7 @@ window.__ModuleLoader__.load({
       'state.thinking': 'The agent is thinking…',
       'state.speaking': 'Reading the answer…',
       'state.error': 'Error',
+      'state.awaiting': 'Approval requested',
       'action.interrupt': 'Interrupt',
       'action.stop': 'Stop',
       'button.enter': 'Start conversation mode',
