@@ -169,16 +169,38 @@ window.__ModuleLoader__.load({
      * aucun fichier, volume réglable dans la fiche du plugin.
      */
     const CUE_KEY = 'dsh-voice-conversation:cue'
-    const CUE_DEFAULTS = { enabled: true, volume: 0.05 }
+    const CUE_DEFAULTS = { enabled: true, volume: 0.12 }
 
     /**
-     * Motif : trois notes espacées, timbre triangulaire, période de 2,6 s.
-     * Un arpège rapide sonnait comme une alerte ; cette respiration lente dit
-     * « je réfléchis » plutôt que « je cours ».
+     * Mélodie de réflexion : une petite boucle électronique de 8,6 s.
+     *
+     * Trois notes espacées ne faisaient pas une mélodie. Celle-ci est une
+     * phrase complète en do majeur — quatre mesures, accord de tonique, de
+     * dominante, de relative mineure et de sous-dominante — jouée par deux
+     * voix seulement : un lead triangulaire et une basse sinusoïdale. Le
+     * tempo est celui d'un menu : ça tourne sans jamais presser.
      */
-    const MOTIF = [[392, 0], [523.25, 0.9], [440, 1.8]]
-    const NOTE_MS = 340
-    const PERIOD_MS = 2600
+    const STEP_MS = Math.round(60_000 / 112 / 2) // une croche à 112 bpm
+    const PERIOD_MS = 32 * STEP_MS // quatre mesures, boucle exacte
+
+    /** Lead : [croche, note MIDI, longueur en croches]. */
+    const LEAD = [
+      [0, 76, 1], [1, 79, 1], [2, 84, 1], [3, 83, 1], [4, 81, 2], [6, 79, 2],
+      [8, 74, 1], [9, 79, 1], [10, 83, 1], [11, 81, 1], [12, 79, 2], [14, 78, 2],
+      [16, 72, 1], [17, 76, 1], [18, 81, 1], [19, 79, 1], [20, 76, 2], [22, 74, 2],
+      [24, 77, 1], [25, 81, 1], [26, 84, 1], [27, 81, 1], [28, 79, 1], [29, 77, 1], [30, 74, 2],
+    ]
+
+    /** Basse : [croche, note MIDI, longueur en croches]. */
+    const BASS = [
+      [0, 48, 4], [4, 48, 4], [8, 43, 4], [12, 43, 4],
+      [16, 45, 4], [20, 45, 4], [24, 41, 4], [28, 41, 4],
+    ]
+
+    /** Fréquence d'une note MIDI. */
+    function midiToHz(midi) {
+      return 440 * 2 ** ((midi - 69) / 12)
+    }
 
     function readCue() {
       try {
@@ -218,37 +240,47 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * Programmer une note.
+       * @param {number} begin instant (secondes du contexte)
+       * @param {number} freq fréquence
+       * @param {number} duration durée musicale
+       * @param {OscillatorType} type forme d'onde
+       * @param {number} peak gain relatif
+       * @param {number} [decay] vitesse d'extinction (plus grand = plus sec)
+       */
+      tone(begin, freq, duration, type, peak, decay = 5.2) {
+        const context = this.context
+        if (context === null || this.master === null) return
+        const oscillator = context.createOscillator()
+        const envelope = context.createGain()
+        oscillator.type = type
+        oscillator.frequency.value = freq
+        envelope.gain.setValueAtTime(0, begin)
+        envelope.gain.linearRampToValueAtTime(peak, begin + 0.008)
+        envelope.gain.exponentialRampToValueAtTime(0.001, begin + duration)
+        oscillator.connect(envelope)
+        envelope.connect(this.master)
+        oscillator.start(begin)
+        oscillator.stop(begin + duration + 0.02)
+      }
+
       /** Programmer un motif à l'instant `at`. */
       schedule(at) {
         const context = this.context
         if (context === null || this.master === null) return
-        for (const [freq, offset] of MOTIF) {
-          const begin = at + offset
-          const length = NOTE_MS / 1000
-          // Voix principale : triangle, attaque douce, longue extinction.
-          const oscillator = context.createOscillator()
-          const envelope = context.createGain()
-          oscillator.type = 'triangle'
-          oscillator.frequency.value = freq
-          envelope.gain.setValueAtTime(0, begin)
-          envelope.gain.linearRampToValueAtTime(1, begin + 0.03)
-          envelope.gain.exponentialRampToValueAtTime(0.001, begin + length)
-          oscillator.connect(envelope)
-          envelope.connect(this.master)
-          oscillator.start(begin)
-          oscillator.stop(begin + length + 0.02)
-          // Une octave en dessous, discrète : c'est ce qui donne la profondeur.
-          const sub = context.createOscillator()
-          const subEnvelope = context.createGain()
-          sub.type = 'sine'
-          sub.frequency.value = freq / 2
-          subEnvelope.gain.setValueAtTime(0, begin)
-          subEnvelope.gain.linearRampToValueAtTime(0.35, begin + 0.05)
-          subEnvelope.gain.exponentialRampToValueAtTime(0.001, begin + length * 1.6)
-          sub.connect(subEnvelope)
-          subEnvelope.connect(this.master)
-          sub.start(begin)
-          sub.stop(begin + length * 1.6 + 0.02)
+        const step = STEP_MS / 1000
+        // Lead : triangle, attaque nette, extinction douce, un peu de brillance.
+        for (const [at_step, midi, length] of LEAD) {
+          const begin = at + at_step * step
+          const duration = length * step * 1.35
+          this.tone(begin, midiToHz(midi), duration, 'triangle', 1)
+          this.tone(begin, midiToHz(midi) * 2, duration, 'sine', 0.18)
+        }
+        // Basse : sinusoïde tenue, une octave sous le lead.
+        for (const [at_step, midi, length] of BASS) {
+          const begin = at + at_step * step
+          this.tone(begin, midiToHz(midi), length * step * 0.95, 'sine', 1.1, 1.4)
         }
       }
 
