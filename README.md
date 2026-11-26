@@ -38,6 +38,16 @@ Chacun peut être absent ou remplacé sans casser les autres : la transcription
 passe par un contrat HTTP (`:9030`), la synthèse par un autre (`:9033`), et la
 boucle tolère l'absence des deux — elle retombe sur ce que DSH fournit.
 
+## Le son de la réflexion
+
+Pendant que l'agent réfléchit, le micro est fermé : une boucle de 22,86 s le
+signale. Elle est servie par `dsh-voice-tts` (`/assets/theme-full.wav`), avec
+une variante allégée pour la transcription (`theme-light.wav`). Instruments
+réels — timbales, chœur, harmonica grave, basse — rendus hors ligne.
+
+Réglable dans la fiche du plugin : marche/arrêt, volume, et une écoute d'essai
+de huit secondes.
+
 ## Ce qu'il n'est pas
 
 - **Pas de barge-in par la voix.** Pendant que l'agent parle, le micro est
