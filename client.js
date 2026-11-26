@@ -486,7 +486,14 @@ window.__ModuleLoader__.load({
         try {
           const result = await remote.transcribe({ audioBase64: toBase64(wav) }, AbortSignal.timeout(60000))
           if (generation !== this.generation) return null
-          return String(result?.text ?? '').trim()
+          // La Remote répond une enveloppe `{ok, value: {text}}` — pas `{text}`.
+          if (result?.ok === false) {
+            this.#fail('transcription-failed', result?.error?.message)
+            return null
+          }
+          const text = result?.value?.text ?? result?.text ?? ''
+          console.debug('[conv] transcription', String(text).length, 'caractères')
+          return String(text).trim()
         } catch (error) {
           if (generation !== this.generation) return null
           this.#fail('transcription-failed', messageOf(error))
