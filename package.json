@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Mode conversation mains libres pour DSH : écoute avec détection de silence, envoi automatique, et réponse lue à voix haute par Kokoro ou say.",
+  "description": "Mode conversation mains libres pour DSH : écoute avec détection de silence, envoi automatique, et réponse lue à voix haute (synthèse locale via dsh-voice-tts, repli sur la voix du navigateur).",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -13,7 +13,6 @@
   "files": [
     "index.js",
     "client.js",
-    "lib/*.js",
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
@@ -23,11 +22,15 @@
     "test": "node --test test/*.test.mjs"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "engines": {

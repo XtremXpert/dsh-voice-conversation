@@ -31,6 +31,16 @@ window.__ModuleLoader__.load({
     const TARGET_RATE = 16000
 
     /** Réglages de la boucle, en un seul endroit pour les ajuster. */
+    /** Une couleur par phase : le point doit dire l'état, pas seulement le son. */
+    const PHASE_COLORS = {
+      starting: '#8e8e93',
+      listening: '#2f9e44',
+      transcribing: '#e8a33d',
+      thinking: '#247bbf',
+      speaking: '#7c5cd6',
+      error: '#d9534f',
+    }
+
     const VAD = {
       /** Énergie RMS au-dessus de laquelle on considère qu'une voix parle. */
       threshold: 0.02,
@@ -40,6 +50,8 @@ window.__ModuleLoader__.load({
       minSpeechMs: 350,
       /** Sans un mot, on redonne la parole au lieu d'attendre indéfiniment. */
       noSpeechMs: 15000,
+      /** Silence au-delà duquel on oublie un énoncé avorté (bruit seul). */
+      forgetMs: 3000,
       /** Un monologue se coupe ici, comme le plafond du pont. */
       maxUtteranceMs: 45000,
       tickMs: 100,
@@ -373,6 +385,7 @@ window.__ModuleLoader__.load({
       /** Écoute jusqu'à un énoncé, puis transcrit et envoie. */
       async #listen() {
         const generation = ++this.generation
+        console.debug('[conv] listen start gen', generation)
         this.store.set({ phase: 'listening', hint: '', level: 0 })
         while (generation === this.generation) {
           const capture = new Capture()
@@ -385,16 +398,33 @@ window.__ModuleLoader__.load({
             return
           }
           const outcome = await this.#awaitUtterance(capture, generation)
+          console.debug('[conv] outcome', outcome, 'gen', generation)
           if (generation !== this.generation) { await capture.dispose(); return }
           if (outcome === 'speech') {
-            const wav = await capture.stop()
-            this.capture = null
-            if (wav === null) continue
-            const text = await this.#transcribe(wav, generation)
-            if (text === null || generation !== this.generation) return
-            if (text === '') { this.store.set({ phase: 'listening', hint: this.translate('hint.nothingHeard', 'Rien entendu.') }); continue }
-            await this.#send(text, generation)
-            return
+            // Toute la chaîne est sous surveillance : une exception ici laissait
+            // la boucle morte en phase « écoute », sans message ni reprise.
+            try {
+              const wav = await capture.stop()
+              this.capture = null
+              console.debug('[conv] wav', wav === null ? 'VIDE' : wav.byteLength + 'o')
+              if (wav === null) {
+                this.store.set({ phase: 'listening', hint: this.translate('hint.nothingHeard', 'Rien entendu.') })
+                continue
+              }
+              const text = await this.#transcribe(wav, generation)
+              if (text === null || generation !== this.generation) return
+              if (text === '') {
+                this.store.set({ phase: 'listening', hint: this.translate('hint.nothingHeard', 'Rien entendu.') })
+                continue
+              }
+              await this.#send(text, generation)
+              return
+            } catch (error) {
+              this.capture = null
+              console.error('[conv] traitement de l’énoncé', error)
+              this.#fail('traitement-echoue', messageOf(error))
+              return
+            }
           }
           await capture.dispose()
           this.capture = null
@@ -409,28 +439,37 @@ window.__ModuleLoader__.load({
       #awaitUtterance(capture, generation) {
         return new Promise((resolve) => {
           const started = performance.now()
-          let speechAt = 0
+          let lastTick = started
+          let voicedMs = 0
           let lastVoiceAt = 0
           const timer = setInterval(() => {
             if (generation !== this.generation) { clearInterval(timer); resolve('cancelled'); return }
             const level = capture.level()
             const now = performance.now()
+            const dt = now - lastTick
+            lastTick = now
+            if (!this._lastTrace || now - this._lastTrace >= 1000) {
+              this._lastTrace = now
+              console.debug('[conv] level', level.toFixed(3), 'voicedMs', Math.round(voicedMs), 'gen', generation)
+            }
             this.store.set({ level })
             if (level >= VAD.threshold) {
-              if (speechAt === 0) speechAt = now
+              voicedMs += dt
               lastVoiceAt = now
-            }
-            if (speechAt > 0) {
-              const spoke = lastVoiceAt - speechAt
-              if (now - lastVoiceAt >= VAD.endSilenceMs) {
-                // Un bruit plus court qu'un mot n'est pas un énoncé : on réarme.
-                if (spoke < VAD.minSpeechMs) { speechAt = 0; lastVoiceAt = 0; return }
-                clearInterval(timer); resolve('speech'); return
-              }
-              if (now - started >= VAD.maxUtteranceMs) { clearInterval(timer); resolve('max'); return }
+              if (voicedMs >= VAD.maxUtteranceMs) { clearInterval(timer); resolve('speech'); return }
               return
             }
-            if (now - started >= VAD.noSpeechMs) { clearInterval(timer); resolve('silence') }
+            if (lastVoiceAt === 0) {
+              if (now - started >= VAD.noSpeechMs) { clearInterval(timer); resolve('silence') }
+              return
+            }
+            const silentFor = now - lastVoiceAt
+            if (voicedMs >= VAD.minSpeechMs && silentFor >= VAD.endSilenceMs) {
+              clearInterval(timer); resolve('speech'); return
+            }
+            // Une parole hachée par le seuil ne doit pas être jetée : on ne remet
+            // le compteur à zéro qu'après une vraie pause, pas après un creux.
+            if (silentFor >= VAD.forgetMs) { voicedMs = 0; lastVoiceAt = 0 }
           }, VAD.tickMs)
         })
       }
@@ -438,6 +477,7 @@ window.__ModuleLoader__.load({
       /** Transcrire : Whisper local, par la Remote `speech` déjà branchée. */
       async #transcribe(wav, generation) {
         const remote = this.ctx.remote?.speech
+        console.debug('[conv] remote.speech', remote === undefined ? 'ABSENT' : 'ok', 'octets', wav?.byteLength)
         if (remote === undefined) { this.#fail('transcription-indisponible'); return null }
         this.store.set({ phase: 'transcribing' })
         try {
@@ -568,6 +608,7 @@ window.__ModuleLoader__.load({
       // -- erreurs ---------------------------------------------------------
 
       #fail(key, detail) {
+        console.warn('[conv] FAIL', key, detail ?? '')
         this.store.set({ phase: 'error', hint: this.translate(`error.${key}`, key) + (detail ? ` — ${detail}` : '') })
         this.#stopSpeaking()
         this.capture?.dispose()
@@ -610,6 +651,7 @@ window.__ModuleLoader__.load({
       'error.deviceMissing': 'Aucun microphone disponible.',
       'error.unavailable': 'Le micro exige HTTPS ou la boucle locale.',
       'error.session-introuvable': 'Session introuvable.',
+      'error.traitement-echoue': 'Traitement de l’énoncé impossible.',
       'error.transcription-indisponible': 'La dictée du harnais n’est pas montée : activez Saisie vocale.',
       'error.envoi-refuse': 'L’envoi a été refusé.',
       'error.voix-indisponible': 'Ni service de synthèse ni voix du navigateur.',
@@ -643,7 +685,7 @@ window.__ModuleLoader__.load({
       return h('div', {
         style: {
           display: 'flex', alignItems: 'center', gap: '8px',
-          padding: '2px 0 4px', fontSize: '12px', lineHeight: '18px',
+          padding: '0', fontSize: '12px', lineHeight: '18px',
           color: 'var(--dsw-alias-label-secondary)',
         },
       },
@@ -666,7 +708,9 @@ window.__ModuleLoader__.load({
         style: {
           width: '8px', height: '8px', borderRadius: '50%',
           background: on
-            ? (phase === 'listening' && level > VAD.threshold ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-brand-primary)')
+            ? (phase === 'listening'
+              ? (level > VAD.threshold ? PHASE_COLORS.listening : '#7fa88c')
+              : (PHASE_COLORS[phase] ?? 'var(--dsw-alias-brand-primary)'))
             : 'var(--dsw-alias-state-idle-primary)',
         },
       }),
@@ -726,6 +770,7 @@ window.__ModuleLoader__.load({
       'error.deviceMissing': 'Aucun microphone disponible.',
       'error.unavailable': 'Le micro exige HTTPS ou la boucle locale.',
       'error.session-introuvable': 'Session introuvable.',
+      'error.traitement-echoue': 'Traitement de l’énoncé impossible.',
       'error.transcription-indisponible': 'La dictée du harnais n’est pas montée : activez Saisie vocale.',
       'error.envoi-refuse': 'L’envoi a été refusé.',
       'error.voix-indisponible': 'Ni service de synthèse ni voix du navigateur.',
@@ -753,6 +798,7 @@ window.__ModuleLoader__.load({
       'error.deviceMissing': 'No microphone available.',
       'error.unavailable': 'The microphone needs HTTPS or loopback.',
       'error.session-introuvable': 'Session not found.',
+      'error.traitement-echoue': 'The utterance could not be processed.',
       'error.transcription-indisponible': 'Voice input is not mounted: enable Voice input.',
       'error.envoi-refuse': 'The message was refused.',
       'error.voix-indisponible': 'Neither the speech service nor a browser voice is available.',
@@ -763,7 +809,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      // `sessions` porte la session de la boucle (`binding(sessionId)`) et
+      // `remote.speech` la transcription par la Remote de la saisie vocale :
+      // sans eux, le service reste injoignable et la boucle annonce
+      // « session introuvable ».
+      inject: ['slots', 'locale', 'sessions', 'remote.speech'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'fr', FR), 'voice-conversation: libellés fr')
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'voice-conversation: libellés en')
@@ -790,8 +840,11 @@ window.__ModuleLoader__.load({
           loops.clear()
         }, 'voice-conversation: boucles')
 
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock',
+        // Rangée d'outils du composeur, à côté du micro : la pastille sous la
+        // carte (`conversation.composer.dock`) se rendait bien mais restait
+        // invisible en pratique — texte gris de 12 px sous le champ de saisie.
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
           id: 'voice-conversation',
           order: 20,
           locale: NS,

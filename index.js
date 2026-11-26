@@ -1,39 +1,41 @@
 /**
- * `dsh-voice-conversation` — le mode conversation mains libres de DSH.
+ * `dsh-voice-conversation` — la boucle mains libres de DSH.
  *
- * Le navigateur tient la boucle (micro, VAD, envoi, écoute de la réponse) ;
- * la moitié Host ne fait qu'une chose : rendre le service de synthèse locale
- * joignable par la page, puisque la page ne peut pas lancer `say`.
+ * Le navigateur tient toute la boucle : micro, détection de silence, envoi du
+ * message, écoute de la réponse et reprise. La moitié Host ne sert qu'à une
+ * chose : dire au journal si la synthèse locale est là, puisque la page ne
+ * peut pas lancer `say` elle-même.
  *
- * Rien n'est envoyé à un fournisseur : Whisper transcrit en local (service
- * `speechToText` déjà branché par `dsh-voice-fr`), Kokoro ou `say` répondent
- * en local.
+ * La synthèse est **un autre plugin** (`dsh-voice-tts`, service HTTP sur
+ * 127.0.0.1:9033) : ce bundle n'en est qu'un client. Sans lui, la boucle
+ * fonctionne encore — la réponse est lue par la voix du navigateur.
  */
-
-import { resolveConfig } from './lib/config.js'
-import { createSpeechService } from './lib/server.js'
 
 /** Nom du plugin. */
 export const name = 'dsh-voice-conversation'
 
+/** Le service de synthèse attendu, fourni par `dsh-voice-tts`. */
+export const TTS_URL = 'http://127.0.0.1:9033'
+
 /**
- * Démarre le service de synthèse avec la vie du Host.
+ * Signaler la présence de la synthèse locale au démarrage.
  * @param {object} ctx contexte du Host
- * @param {object} rawConfig config de la rangée `voice-conversation`
  */
-export function apply(ctx, rawConfig = {}) {
-  const config = resolveConfig(rawConfig)
+export function apply(ctx) {
   const logger = ctx.logger
-  const service = createSpeechService({ config, logger })
-
   ctx.effect(() => {
-    service.start()
-      .then((url) => logger?.info?.(`voice-conversation: synthèse locale sur ${url}`))
-      .catch((error) => logger?.warn?.(`voice-conversation: service non démarré — ${messageOf(error)}`))
-    return () => { void service.stop() }
-  }, 'voice-conversation: service de synthèse')
-}
-
-function messageOf(error) {
-  return error instanceof Error ? error.message : String(error)
+    let cancelled = false
+    const probe = async () => {
+      try {
+        const response = await fetch(`${TTS_URL}/status`, { signal: AbortSignal.timeout(1500) })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const status = await response.json()
+        if (!cancelled) logger?.info?.(`voice-conversation: synthèse locale prête (${status.voice ?? 'voix par défaut'})`)
+      } catch {
+        if (!cancelled) logger?.warn?.(`voice-conversation: synthèse absente sur ${TTS_URL} — repli sur la voix du navigateur`)
+      }
+    }
+    void probe()
+    return () => { cancelled = true }
+  }, 'voice-conversation: sonde de synthèse')
 }

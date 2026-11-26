@@ -3,11 +3,10 @@
 Le **mode conversation** de DeepSeek Harness : parler au lieu de taper, et
 entendre la réponse.
 
-> Le pont téléphonique [`dsh-wazo-voice`](https://github.com/XtremXpert/dsh-wazo-voice)
-> fait déjà cela sur une ligne Wazo. Ce module apporte la même boucle dans la
-> page Web, sans PBX : le micro du navigateur, le même Whisper local, la même
-> synthèse locale, et le tour de parole normal de la session — outils, mémoire
-> et preset compris.
+> Ce module est la **boucle** seule. La synthèse vocale vit dans son propre
+> plugin, [`dsh-voice-tts`](../dsh-voice-tts), qui expose `say` sur
+> `127.0.0.1:9033` ; la transcription, dans [`dsh-voice-fr`](../dsh-voice-fr).
+> Sans le premier, la boucle se rabat sur la voix du navigateur.
 
 ## Le besoin
 
@@ -19,103 +18,90 @@ ferme la boucle :
 | Étape | Qui s'en occupe |
 |:--|:--|
 | Écoute | Le micro, avec détection de silence (pas de bouton à tenir) |
-| Transcription | Whisper local, par la Remote `speech` déjà branchée (`dsh-voice-fr`, port 9030) |
+| Transcription | Whisper local, par la Remote `speech` (`dsh-voice-fr`, port 9030) |
 | Envoi | `session.prompt(...)` — un tour ordinaire, pas un canal parallèle |
-| Réponse parlée | Kokoro local (port 9032) ou, à défaut, la voix macOS `say` |
+| Réponse parlée | `dsh-voice-tts` (port 9033), sinon la voix du navigateur |
 | Reprise | À la fin de la phrase, le micro réécoute : c'est la boucle |
+
+## La famille de quatre plugins
+
+Le découpage suit les seams de DSH, pas les frontières de publication :
+
+| Plugin | Rôle | Côté |
+|:--|:--|:--|
+| [`dsh-voice-fr`](../dsh-voice-fr) | fournisseur de transcription Whisper MLX | Host, registre `speechToText` |
+| [`dsh-voice-tts`](../dsh-voice-tts) | synthèse locale, service HTTP `:9033` | Host |
+| `dsh-voice-conversation` | la boucle mains libres | client (page Web) |
+| [`dsh-locale-fr`](../dsh-locale-fr) | pack de langue français de l'interface | client |
+
+Chacun peut être absent ou remplacé sans casser les autres : la transcription
+passe par un contrat HTTP (`:9030`), la synthèse par un autre (`:9033`), et la
+boucle tolère l'absence des deux — elle retombe sur ce que DSH fournit.
 
 ## Ce qu'il n'est pas
 
 - **Pas de barge-in par la voix.** Pendant que l'agent parle, le micro est
   fermé (sinon il s'entendrait lui-même) : on l'interrompt en cliquant
   **Interrompre**, et l'écoute reprend aussitôt.
-- **Pas une voix de synthèse embarquée.** Rien n'est téléchargé : Kokoro et
-  Whisper sont des services locaux que cette machine fait déjà tourner pour le
-  pont Wazo ; sans eux, `say` prend le relais.
 - **Pas un mode caché.** Rien dans le prompt système n'est modifié : la
   réponse est nettoyée (Markdown retiré) et plafonnée à l'oral, le reste de la
   réponse demeure à l'écran.
+- **Pas de synthèse embarquée.** La page ne peut pas lancer `say` ; c'est
+  précisément le travail de `dsh-voice-tts`.
 
 ## Comment ça marche
 
 ```
-page Web (client.js)                    Host (index.js)
-────────────────────                    ────────────────
-bouton Conversation
+page Web (client.js)                    Host
+────────────────────                    ────
+bouton Conversation (rangée d'outils)
   └─ micro + VAD (RMS, 900 ms de silence)
-       └─ WAV 16 kHz mono ──► Remote `speech` ──► Whisper (9030)
+       └─ WAV 16 kHz mono ──► Remote `speech` ──► Whisper (:9030)
             └─ session.prompt(texte, 'queue') ──► le tour normal de DSH
                  └─ turn/end ──► texte de l'agent
-                      └─ POST /synthesize ──► service de synthèse (9033)
-                           ├─ Kokoro (9032) si joignable
-                           └─ sinon say -v Amelie + afconvert
-                                └─ WAV 24 kHz ──► <audio> de la page
-                                     └─ fin de lecture ──► le micro réécoute
+                      └─ POST /synthesize ──► dsh-voice-tts (:9033)
+                           └─ WAV 24 kHz ──► <audio> de la page
+                                └─ fin de lecture ──► le micro réécoute
 ```
-
-La page ne peut pas lancer `say` : la moitié Host expose donc le service de
-synthèse sur la boucle locale, et rien d'autre. C'est la même répartition que
-le pont Wazo, où la page n'existait pas.
 
 ## Installation
 
-```json
-{ "dependencies": { "dsh-voice-conversation": "link:/chemin/vers/dsh-voice-conversation" },
-  "dsh": { "profile": { "bundles": ["dsh-voice-conversation"] } } }
+```sh
+dsh plugin --profile web add dsh-voice-fr dsh-voice-tts dsh-voice-conversation dsh-locale-fr
 ```
 
-Dans l'interface : `plugin_manager` → `install_bundle` avec le chemin absolu du
-dépôt, puis recharger la page. Le bouton **Conversation** apparaît sous le
-compositeur de chaque session.
+Dans l'application : `plugin_manager` → `install_bundle` avec le chemin absolu
+de chaque dépôt, puis redémarrer le client. Le bouton **Conversation**
+apparaît dans la rangée d'outils du composeur, à côté du micro.
 
 Prérequis :
 
-1. le bundle **Saisie vocale** activé (il fournit la Remote `speech` et le
-   service `speechToText`) ;
-2. un fournisseur de transcription qui parle français — `dsh-voice-fr` branché
-   sur le service MLX Whisper local (`http://127.0.0.1:9030/`) ;
-3. le service de synthèse local, ou `say` seul : le module fonctionne dans les
-   deux cas.
+1. le bundle **Saisie vocale** de DSH activé (Remote `speech`, service
+   `speechToText`) ;
+2. `dsh-voice-fr` branché sur le service MLX Whisper local (`:9030`) ;
+3. `dsh-voice-tts` pour la voix (facultatif : repli navigateur).
 
 ## Réglage
 
-Défauts dans `lib/config.js`, surchargés par la rangée `voice-conversation` du
-profil, puis par l'environnement du processus Host :
+Aucun réglage côté profil : les constantes de la boucle (seuil RMS, silence de
+fin, plafonds) vivent en tête de `client.js`, dans l'objet `VAD`. Celles de la
+synthèse sont dans `dsh-voice-tts` (`lib/config.js` et variables
+`DSH_VOICE_TTS_*`).
 
-| Clé | Défaut | Sens |
-|:--|:--|:--|
-| `host` / `port` | `127.0.0.1` / `9033` | Adresse du service de synthèse ; boucle locale seulement |
-| `tts.provider` | `kokoro` | `kokoro` (avec repli) ou `say` |
-| `tts.url` | `http://127.0.0.1:9032/synthesize` | Service Kokoro, celui du pont |
-| `tts.voice` | `ff_siwis` | Voix Kokoro (français) |
-| `tts.sayVoice` | `Amelie` | Voix macOS de repli |
-| `maxTextChars` | `700` | Plafond du texte prononcé, coupé en fin de phrase |
-
-Environnement : `DSH_VOICE_CONVERSATION_PORT`, `DSH_VOICE_CONVERSATION_TTS_URL`,
-`DSH_VOICE_CONVERSATION_SAY_VOICE`.
-
-Les réglages de la boucle (seuil RMS, silence de fin, plafonds) vivent en tête
-de `client.js`, dans l'objet `VAD` : ce sont des constantes de terrain, pas des
-options de profil.
-
-## Vérification hors interface
+## Vérification
 
 ```sh
-node --test test/*.test.mjs    # texte parlé, WAV, service, boucle CORS
-curl -s http://127.0.0.1:9033/status
-curl -s -X POST -H 'content-type: application/json' \
-     -d '{"text":"Bonjour, ceci est un essai."}' \
-     http://127.0.0.1:9033/synthesize -o /tmp/essai.wav && afplay /tmp/essai.wav
+node --test test/*.test.mjs   # fonctions pures du client
+curl -s http://127.0.0.1:9030/   # Whisper prêt
+curl -s http://127.0.0.1:9033/status   # synthèse prête
 ```
 
 ## Confidentialité
 
-Tout reste sur la machine : Whisper, Kokoro et `say` sont locaux, le service de
-synthèse n'écoute que la boucle locale, et aucune clé n'est lue. La transcription
-n'est jamais un fichier ni une pièce jointe : elle devient le message que
-l'humain aurait tapé.
+Tout reste sur la machine : Whisper et `say` sont locaux, aucun service tiers,
+aucune clé. La transcription n'est jamais un fichier ni une pièce jointe :
+elle devient le message que l'humain aurait tapé.
 
 ## Licence
 
-MIT, comme le harnais : un greffon d'écosystème n'impose pas de licence plus
-stricte que l'hôte.
+MIT, comme le harnais.

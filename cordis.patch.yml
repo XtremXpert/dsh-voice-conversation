@@ -1,6 +1,7 @@
-# Le mode conversation : un service de synthèse local que la page Web appelle,
-# et la boucle micro côté navigateur. La config par défaut vit dans
-# lib/config.js ; ne surcharger ici que ce qui diffère de cette machine.
+# Le mode conversation : la boucle micro côté navigateur, et rien d'autre côté
+# Host. La synthèse locale vit dans son propre bundle (`dsh-voice-tts`), que
+# cette boucle appelle sur http://127.0.0.1:9033 ; sans lui, elle se rabat sur
+# la voix du navigateur.
 - insert:
     - id: voice-conversation
       name: dsh-voice-conversation
