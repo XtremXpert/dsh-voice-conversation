@@ -167,9 +167,28 @@ window.__ModuleLoader__.load({
      * l'écran : sans repère, on ne sait pas si le message est parti. Le son est
      * synthétisé (aucun fichier), à faible volume, et se tait dès la réponse.
      */
+    /** Réglages du carillon, propres à cette installation (localStorage). */
+    const CUE_KEY = 'dsh-voice-conversation:cue'
+    const CUE_DEFAULTS = { enabled: true, volume: 0.06 }
+
+    function readCue() {
+      try {
+        const stored = JSON.parse(window.localStorage?.getItem(CUE_KEY) ?? '{}')
+        return {
+          enabled: typeof stored.enabled === 'boolean' ? stored.enabled : CUE_DEFAULTS.enabled,
+          volume: Number.isFinite(stored.volume) ? Math.min(0.3, Math.max(0, stored.volume)) : CUE_DEFAULTS.volume,
+        }
+      } catch { return { ...CUE_DEFAULTS } }
+    }
+
+    function writeCue(next) {
+      try { window.localStorage?.setItem(CUE_KEY, JSON.stringify(next)) } catch { /* page sans stockage */ }
+    }
+
     class Cue {
       constructor() {
         this.context = null
+        this.volume = CUE_DEFAULTS.volume
       }
 
       /** Ouvrir le contexte au premier geste de l'utilisateur. */
@@ -180,9 +199,12 @@ window.__ModuleLoader__.load({
       }
 
       /** Deux notes montantes, 90 ms chacune. */
-      play() {
+      play(force = false) {
+        const settings = readCue()
+        if (!force && !settings.enabled) return
         const context = this.context
         if (context === null || context.state === 'closed') return
+        const peak = settings.volume
         void context.resume?.()
         const now = context.currentTime
         for (const [freq, offset] of [[660, 0], [990, 0.11]]) {
@@ -191,7 +213,7 @@ window.__ModuleLoader__.load({
           oscillator.type = 'sine'
           oscillator.frequency.value = freq
           gain.gain.setValueAtTime(0, now + offset)
-          gain.gain.linearRampToValueAtTime(0.06, now + offset + 0.012)
+          gain.gain.linearRampToValueAtTime(peak, now + offset + 0.012)
           gain.gain.exponentialRampToValueAtTime(0.0005, now + offset + 0.09)
           oscillator.connect(gain)
           gain.connect(context.destination)
@@ -842,6 +864,45 @@ window.__ModuleLoader__.load({
       }, hint))
     }
 
+    /**
+     * La carte de réglages du carillon, dans la fiche du plugin
+     * (Plugins → Mode conversation → configuration).
+     */
+    function CueSettings() {
+      const [state, setState] = React.useState(readCue)
+      const update = (patch) => {
+        const next = { ...state, ...patch }
+        setState(next)
+        writeCue(next)
+      }
+      const label = { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', margin: '4px 0' }
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+        h('label', { style: label },
+          h('input', {
+            type: 'checkbox',
+            checked: state.enabled,
+            onChange: (event) => { update({ enabled: event.target.checked }) },
+          }),
+          'Carillon quand l’agent réfléchit'),
+        h('label', { style: label },
+          h('span', { style: { minWidth: '7em' } }, 'Volume'),
+          h('input', {
+            type: 'range', min: 0, max: 0.2, step: 0.01, value: state.volume,
+            onChange: (event) => { update({ volume: Number(event.target.value) }) },
+          }),
+          h('span', { style: { minWidth: '3em' } }, `${Math.round(state.volume * 100)} %`)),
+        h('button', {
+          type: 'button',
+          onClick: () => {
+            const cue = new Cue()
+            cue.start()
+            cue.play(true)
+            setTimeout(() => { cue.dispose() }, 400)
+          },
+          style: { alignSelf: 'flex-start', fontSize: '12px', padding: '2px 10px', borderRadius: '6px', cursor: 'pointer' },
+        }, 'Écouter'))
+    }
+
     // ---------------------------------------------------------------------
     // Montage
     // ---------------------------------------------------------------------
@@ -955,6 +1016,13 @@ window.__ModuleLoader__.load({
             }
           },
         }, VoiceBar))
+
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: 'dsh-voice-conversation',
+          locale: NS,
+          inject: () => ({}),
+        }, CueSettings))
       },
       // Les fonctions pures sont exportées pour les tests hors navigateur.
       __test: { cleanSpeech, capText, splitForSpeech, pickSpeechVoice, encodeWave, toBase64, looksLikeSpeech },
