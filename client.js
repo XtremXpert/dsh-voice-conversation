@@ -161,48 +161,77 @@ window.__ModuleLoader__.load({
      * MediaRecorder, donc la détection ne coupe pas l'enregistrement.
      */
     /**
-     * Repère sonore de réflexion : un motif numérique court, en boucle.
+     * Le son de la réflexion, d'après le lever du soleil de Strauss.
      *
-     * Pendant que l'agent réfléchit, le micro est fermé : rien ne dit qu'il
-     * n'écoute pas. Le motif tourne donc tant que la phase reste « réflexion »
-     * et se tait à la première syllabe de la réponse. Synthèse en WebAudio,
-     * aucun fichier, volume réglable dans la fiche du plugin.
+     * Trois notes qui montent — do, sol, do — puis l'accord tenu, et une
+     * descente lente par la mineure et la sous-dominante avant de revenir.
+     * Version électronique : deux sinus très légèrement désaccordés donnent le
+     * battement de l'orgue, sans en avoir le poids.
+     *
+     * Boucle de 32 s, tout est écrit à l'avance : aucune note tirée au hasard,
+     * donc la boucle se referme exactement. Deux modes : la transcription ne
+     * joue que le motif et les accords, la rédaction ajoute la ligne et les
+     * étincelles.
      */
     const CUE_KEY = 'dsh-voice-conversation:cue'
     const CUE_DEFAULTS = { enabled: true, volume: 0.12 }
 
-    /**
-     * Le son de la réflexion : trois couches, comme un cerveau qui travaille.
-     *
-     * - un **grouillement** de doubles-croches, dense et très bas : l'énergie ;
-     * - une **basse** pulsée sur les temps forts : le pouls ;
-     * - une **ligne lente** par-dessus : l'intelligence, ce qui empêche
-     *   l'ensemble de n'être qu'un rouage.
-     *
-     * Huit mesures en do majeur, tout est déterministe — pas de hasard, sinon
-     * la boucle ne se refermerait jamais — et le moteur se règle sur la phase :
-     * transcription allégée, rédaction complète, silence dès la parole.
-     */
-    const BEAT_MS = Math.round(60_000 / 112)
-    const STEP_MS = Math.round(BEAT_MS / 4) // double-croche
-    const BAR_STEPS = 16
+    const BEAT_MS = 1000 // 60 bpm : une pulsation par seconde
+    const BAR_MS = 4 * BEAT_MS
     const BARS = 8
-    const PERIOD_MS = BARS * BAR_STEPS * STEP_MS
-
-    /** Accords de la boucle : C, G, Am, F, C, G, F, G. */
-    const CHORDS = [
-      [60, 64, 67], [59, 62, 67], [57, 60, 64], [53, 57, 60],
-      [60, 64, 67], [59, 62, 67], [53, 57, 60], [59, 62, 67],
-    ]
-    const BASS_ROOTS = [36, 31, 33, 29, 36, 31, 29, 31]
-    const LEAD_LINE = [72, 74, 76, 72, 79, 78, 77, 74]
-    /** Contour du grouillement : indice dans les tons de l'accord. */
-    const PATTERN = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 3]
+    const PERIOD_MS = BARS * BAR_MS
 
     /** Fréquence d'une note MIDI. */
     function midiToHz(midi) {
       return 440 * 2 ** ((midi - 69) / 12)
     }
+
+    /**
+     * Toutes les notes de la boucle, écrites une fois.
+     * `t` en secondes depuis le début, `layer` distingue ce qui reste en mode
+     * allégé (`motif`, `pad`) de ce qui n'apparaît qu'en rédaction.
+     */
+    function buildEvents() {
+      const events = []
+      const add = (t, midi, dur, type, amp, decay, attack, layer, detune = 0) => {
+        events.push({ t, midi, dur, type, amp, decay, attack, layer, detune })
+      }
+      // Le motif du lever.
+      add(0.0, 36, 0.55, 'triangle', 0.22, 1.1, 0.01, 'motif')
+      add(0.55, 43, 0.55, 'triangle', 0.22, 1.1, 0.01, 'motif')
+      add(1.1, 48, 2.4, 'triangle', 0.26, 2.0, 0.01, 'motif')
+      // L'accord tenu, à la manière d'un orgue : deux sinus désaccordés.
+      for (const midi of [48, 60, 64, 67, 72]) {
+        add(1.1, midi, 3.2, 'sine', 0.072, null, 0.35, 'pad')
+        add(1.1, midi, 3.2, 'sine', 0.050, null, 0.45, 'pad', 5)
+      }
+      // Le développement : C, Am, F, C, G, F.
+      const progression = [
+        [8, [48, 60, 64, 67], 0.10],
+        [12, [45, 57, 60, 64], 0.09],
+        [16, [41, 53, 57, 60], 0.09],
+        [20, [48, 60, 64, 67], 0.10],
+        [24, [43, 55, 59, 62], 0.09],
+        [28, [41, 53, 57, 60], 0.09],
+      ]
+      for (const [t, chord, amp] of progression) {
+        for (const midi of chord) {
+          add(t, midi, 4.4, 'sine', amp, null, 0.35, 'pad')
+          add(t, midi, 4.4, 'sine', amp * 0.7, null, 0.45, 'pad', 5)
+        }
+      }
+      // La ligne lente, au-dessus.
+      for (const [t, midi, dur] of [[8, 72, 2], [12, 76, 2], [16, 77, 2], [20, 79, 2], [24, 77, 2], [28, 72, 3]]) {
+        add(t, midi, dur, 'triangle', 0.055, 1.2, 0.08, 'lead')
+      }
+      // Les étincelles hautes, rares.
+      for (const [t, midi] of [[1.1, 84], [13, 88], [22, 91], [30, 84]]) {
+        add(t, midi, 0.5, 'sine', 0.035, 0.25, 0.004, 'lead')
+      }
+      return events.sort((left, right) => left.t - right.t)
+    }
+
+    const EVENTS = buildEvents()
 
     function readCue() {
       try {
@@ -223,8 +252,9 @@ window.__ModuleLoader__.load({
         this.context = null
         this.master = null
         this.timer = null
-        this.nextAt = 0
         this.mode = null
+        this.cursor = 0
+        this.loopStart = 0
       }
 
       /** Ouvrir le contexte au premier geste de l'utilisateur. */
@@ -243,57 +273,45 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /**
-       * Programmer une note.
-       * @param {number} begin instant (secondes du contexte)
-       * @param {number} freq fréquence
-       * @param {number} duration durée musicale
-       * @param {OscillatorType} type forme d'onde
-       * @param {number} peak gain relatif
-       * @param {number} [decay] vitesse d'extinction (plus grand = plus sec)
-       */
-      tone(begin, freq, duration, type, peak, decay = 5.2) {
+      /** Émettre une note : attaque, tenue, extinction. */
+      emit(begin, event) {
         const context = this.context
         if (context === null || this.master === null) return
         const oscillator = context.createOscillator()
         const envelope = context.createGain()
-        oscillator.type = type
-        oscillator.frequency.value = freq
+        oscillator.type = event.type
+        oscillator.frequency.value = midiToHz(event.midi)
+        if (event.detune !== 0) oscillator.detune.value = event.detune
         envelope.gain.setValueAtTime(0, begin)
-        envelope.gain.linearRampToValueAtTime(peak, begin + 0.008)
-        envelope.gain.exponentialRampToValueAtTime(0.001, begin + duration)
+        envelope.gain.linearRampToValueAtTime(event.amp, begin + Math.max(0.004, event.attack))
+        if (event.decay === null) {
+          envelope.gain.setValueAtTime(event.amp, begin + event.dur * 0.75)
+          envelope.gain.linearRampToValueAtTime(0, begin + event.dur)
+        } else {
+          envelope.gain.exponentialRampToValueAtTime(0.001, begin + event.dur)
+        }
         oscillator.connect(envelope)
         envelope.connect(this.master)
         oscillator.start(begin)
-        oscillator.stop(begin + duration + 0.02)
+        oscillator.stop(begin + event.dur + 0.05)
       }
 
-      /** Programmer une mesure entière à l'instant `at`. */
-      schedule(at, mode) {
+      /** Programmer ce qui entre dans la fenêtre de 1,5 s à venir. */
+      pump() {
         const context = this.context
         if (context === null) return
-        const step = STEP_MS / 1000
-        const beat = BEAT_MS / 1000
-        const light = mode === 'light'
-        for (let bar = 0; bar < BARS; bar += 1) {
-          const at0 = at + bar * BAR_STEPS * step
-          const [root, third, fifth] = CHORDS[bar]
-          const tones = [root + 12, third + 12, fifth + 12, root + 24]
-          for (let index = 0; index < PATTERN.length; index += 1) {
-            if (light && index % 2 === 1) continue
-            const accent = index % 4 === 0 ? 0.28 : 0.18
-            this.tone(at0 + index * step, midiToHz(tones[PATTERN[index]]), step * 1.6, 'triangle', accent, 12)
+        const horizon = context.currentTime + 1.5
+        for (;;) {
+          if (this.cursor >= EVENTS.length) {
+            this.loopStart += PERIOD_MS / 1000
+            this.cursor = 0
           }
-          // basse : deux temps tenus
-          for (const offset of [0, 2]) {
-            this.tone(at0 + offset * beat, midiToHz(BASS_ROOTS[bar]), beat * 1.8, 'sine', light ? 0.6 : 0.9, 2.2)
+          const event = EVENTS[this.cursor]
+          if (this.loopStart + event.t > horizon) return
+          if (this.mode === 'full' || event.layer !== 'lead') {
+            this.emit(this.loopStart + event.t, event)
           }
-          if (light) continue
-          // étincelles hautes, fixes, une demi-mesure chacune
-          this.tone(at0 + 0.5 * beat, midiToHz(root + 36), step * 1.2, 'sine', 0.25, 16)
-          this.tone(at0 + 2.75 * beat, midiToHz(fifth + 36), step * 1.2, 'sine', 0.25, 16)
-          // ligne lente : une note par mesure
-          this.tone(at0, midiToHz(LEAD_LINE[bar]), BAR_STEPS * step * 0.9, 'triangle', 0.35, 2.0)
+          this.cursor += 1
         }
       }
 
@@ -310,38 +328,36 @@ window.__ModuleLoader__.load({
         void context.resume?.()
         this.master.gain.setTargetAtTime(settings.volume, context.currentTime, 0.02)
         if (this.timer !== null && this.mode === mode) return
-        // Un changement de mode repart du début : les couches changent à la
-        // mesure suivante, pas dix-sept secondes plus tard.
         if (this.timer !== null) { clearInterval(this.timer); this.timer = null }
         this.mode = mode
-        this.nextAt = Math.max(this.nextAt, context.currentTime + 0.05)
-        this.timer = setInterval(() => {
-          if (this.context === null) return
-          while (this.nextAt < this.context.currentTime + PERIOD_MS / 1000) {
-            this.schedule(this.nextAt, this.mode)
-            this.nextAt += PERIOD_MS / 1000
-          }
-        }, 100)
+        this.cursor = 0
+        this.loopStart = context.currentTime + 0.08
+        this.timer = setInterval(() => { this.pump() }, 100)
+        this.pump()
       }
 
       /** Couper net : silence immédiat, puis arrêt de la programmation. */
       stopLoop() {
         if (this.timer !== null) { clearInterval(this.timer); this.timer = null }
+        this.mode = null
         if (this.master !== null && this.context !== null) {
           this.master.gain.cancelScheduledValues?.(this.context.currentTime)
           this.master.gain.setTargetAtTime(0, this.context.currentTime, 0.01)
         }
       }
 
-      /** Jouer un motif une fois, pour le bouton « Écouter ». */
+      /** Jouer une boucle complète, pour le bouton « Écouter ». */
       preview() {
         this.start()
         const context = this.context
         if (context === null) return
         void context.resume?.()
         this.master.gain.setTargetAtTime(readCue().volume, context.currentTime, 0.02)
-        this.schedule(context.currentTime + 0.05, 'full')
-        setTimeout(() => { this.stopLoop() }, PERIOD_MS + 120)
+        for (const event of EVENTS) {
+          if (event.t > 8) continue
+          this.emit(context.currentTime + 0.1 + event.t, event)
+        }
+        setTimeout(() => { this.stopLoop() }, 8800)
       }
 
       /** Fermer le contexte quand la boucle s'arrête. */
