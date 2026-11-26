@@ -476,7 +476,10 @@ window.__ModuleLoader__.load({
 
       /** Transcrire : Whisper local, par la Remote `speech` déjà branchée. */
       async #transcribe(wav, generation) {
-        const remote = this.ctx.remote?.speech
+        // `remote.speech` est un namespace monté dynamiquement : y accéder
+        // avant son montage lève, et `?.` n'y changerait rien.
+        let remote
+        try { remote = this.ctx.remote?.speech } catch { remote = undefined }
         console.debug('[conv] remote.speech', remote === undefined ? 'ABSENT' : 'ok', 'octets', wav?.byteLength)
         if (remote === undefined) { this.#fail('transcription-indisponible'); return null }
         this.store.set({ phase: 'transcribing' })
@@ -810,10 +813,10 @@ window.__ModuleLoader__.load({
 
     return {
       // `sessions` porte la session de la boucle (`binding(sessionId)`) et
-      // `remote.speech` la transcription par la Remote de la saisie vocale :
-      // sans eux, le service reste injoignable et la boucle annonce
-      // « session introuvable ».
-      inject: ['slots', 'locale', 'sessions', 'remote.speech'],
+      // `remote` la Remote de la saisie vocale, dont on lit `.speech`.
+      // Cordis vérifie le nom du service sur la première propriété : déclarer
+      // `remote.speech` ne satisfait pas le garde-fou — il faut `remote`.
+      inject: ['slots', 'locale', 'sessions', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'fr', FR), 'voice-conversation: libellés fr')
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'voice-conversation: libellés en')

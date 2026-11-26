@@ -23,7 +23,7 @@ const plugin = module.factory((id) => {
   throw new Error(`module inattendu : ${id}`)
 })
 
-assert.deepEqual(plugin.inject, ['slots', 'locale', 'sessions', 'remote.speech'])
+assert.deepEqual(plugin.inject, ['slots', 'locale', 'sessions', 'remote'])
 assert.equal(typeof plugin.apply, 'function')
 const { cleanSpeech, capText, splitForSpeech, pickSpeechVoice, encodeWave, toBase64 } = plugin.__test
 
