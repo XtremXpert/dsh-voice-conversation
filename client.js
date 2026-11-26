@@ -171,10 +171,14 @@ window.__ModuleLoader__.load({
     const CUE_KEY = 'dsh-voice-conversation:cue'
     const CUE_DEFAULTS = { enabled: true, volume: 0.05 }
 
-    /** Motif : quatre notes en croches, timbre carré, période 0,48 s. */
-    const MOTIF = [[880, 0], [1174.7, 0.12], [987.8, 0.24], [1318.5, 0.36]]
-    const NOTE_MS = 100
-    const PERIOD_MS = 480
+    /**
+     * Motif : trois notes espacées, timbre triangulaire, période de 2,6 s.
+     * Un arpège rapide sonnait comme une alerte ; cette respiration lente dit
+     * « je réfléchis » plutôt que « je cours ».
+     */
+    const MOTIF = [[392, 0], [523.25, 0.9], [440, 1.8]]
+    const NOTE_MS = 340
+    const PERIOD_MS = 2600
 
     function readCue() {
       try {
@@ -219,18 +223,32 @@ window.__ModuleLoader__.load({
         const context = this.context
         if (context === null || this.master === null) return
         for (const [freq, offset] of MOTIF) {
+          const begin = at + offset
+          const length = NOTE_MS / 1000
+          // Voix principale : triangle, attaque douce, longue extinction.
           const oscillator = context.createOscillator()
           const envelope = context.createGain()
-          oscillator.type = 'square'
+          oscillator.type = 'triangle'
           oscillator.frequency.value = freq
-          const begin = at + offset
           envelope.gain.setValueAtTime(0, begin)
-          envelope.gain.linearRampToValueAtTime(1, begin + 0.006)
-          envelope.gain.exponentialRampToValueAtTime(0.001, begin + NOTE_MS / 1000)
+          envelope.gain.linearRampToValueAtTime(1, begin + 0.03)
+          envelope.gain.exponentialRampToValueAtTime(0.001, begin + length)
           oscillator.connect(envelope)
           envelope.connect(this.master)
           oscillator.start(begin)
-          oscillator.stop(begin + NOTE_MS / 1000 + 0.02)
+          oscillator.stop(begin + length + 0.02)
+          // Une octave en dessous, discrète : c'est ce qui donne la profondeur.
+          const sub = context.createOscillator()
+          const subEnvelope = context.createGain()
+          sub.type = 'sine'
+          sub.frequency.value = freq / 2
+          subEnvelope.gain.setValueAtTime(0, begin)
+          subEnvelope.gain.linearRampToValueAtTime(0.35, begin + 0.05)
+          subEnvelope.gain.exponentialRampToValueAtTime(0.001, begin + length * 1.6)
+          sub.connect(subEnvelope)
+          subEnvelope.connect(this.master)
+          sub.start(begin)
+          sub.stop(begin + length * 1.6 + 0.02)
         }
       }
 
