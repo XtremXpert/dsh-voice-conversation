@@ -161,15 +161,20 @@ window.__ModuleLoader__.load({
      * MediaRecorder, donc la détection ne coupe pas l'enregistrement.
      */
     /**
-     * Repère sonore de réflexion : deux notes brèves, très douces.
+     * Repère sonore de réflexion : un motif numérique court, en boucle.
      *
-     * Pendant que l'agent réfléchit, le micro est fermé et rien ne bouge à
-     * l'écran : sans repère, on ne sait pas si le message est parti. Le son est
-     * synthétisé (aucun fichier), à faible volume, et se tait dès la réponse.
+     * Pendant que l'agent réfléchit, le micro est fermé : rien ne dit qu'il
+     * n'écoute pas. Le motif tourne donc tant que la phase reste « réflexion »
+     * et se tait à la première syllabe de la réponse. Synthèse en WebAudio,
+     * aucun fichier, volume réglable dans la fiche du plugin.
      */
-    /** Réglages du carillon, propres à cette installation (localStorage). */
     const CUE_KEY = 'dsh-voice-conversation:cue'
-    const CUE_DEFAULTS = { enabled: true, volume: 0.06 }
+    const CUE_DEFAULTS = { enabled: true, volume: 0.05 }
+
+    /** Motif : quatre notes en croches, timbre carré, période 0,48 s. */
+    const MOTIF = [[880, 0], [1174.7, 0.12], [987.8, 0.24], [1318.5, 0.36]]
+    const NOTE_MS = 100
+    const PERIOD_MS = 480
 
     function readCue() {
       try {
@@ -188,44 +193,94 @@ window.__ModuleLoader__.load({
     class Cue {
       constructor() {
         this.context = null
-        this.volume = CUE_DEFAULTS.volume
+        this.master = null
+        this.timer = null
+        this.nextAt = 0
       }
 
       /** Ouvrir le contexte au premier geste de l'utilisateur. */
       start() {
         const Context = window.AudioContext ?? window.webkitAudioContext
-        if (Context === undefined || this.context !== null) return
-        try { this.context = new Context() } catch { this.context = null }
+        if (Context === undefined) return
+        if (this.context !== null && this.context.state !== 'closed') return
+        try {
+          this.context = new Context()
+          this.master = this.context.createGain()
+          this.master.gain.value = 0
+          this.master.connect(this.context.destination)
+        } catch {
+          this.context = null
+          this.master = null
+        }
       }
 
-      /** Deux notes montantes, 90 ms chacune. */
-      play(force = false) {
-        const settings = readCue()
-        if (!force && !settings.enabled) return
+      /** Programmer un motif à l'instant `at`. */
+      schedule(at) {
         const context = this.context
-        if (context === null || context.state === 'closed') return
-        const peak = settings.volume
-        void context.resume?.()
-        const now = context.currentTime
-        for (const [freq, offset] of [[660, 0], [990, 0.11]]) {
+        if (context === null || this.master === null) return
+        for (const [freq, offset] of MOTIF) {
           const oscillator = context.createOscillator()
-          const gain = context.createGain()
-          oscillator.type = 'sine'
+          const envelope = context.createGain()
+          oscillator.type = 'square'
           oscillator.frequency.value = freq
-          gain.gain.setValueAtTime(0, now + offset)
-          gain.gain.linearRampToValueAtTime(peak, now + offset + 0.012)
-          gain.gain.exponentialRampToValueAtTime(0.0005, now + offset + 0.09)
-          oscillator.connect(gain)
-          gain.connect(context.destination)
-          oscillator.start(now + offset)
-          oscillator.stop(now + offset + 0.1)
+          const begin = at + offset
+          envelope.gain.setValueAtTime(0, begin)
+          envelope.gain.linearRampToValueAtTime(1, begin + 0.006)
+          envelope.gain.exponentialRampToValueAtTime(0.001, begin + NOTE_MS / 1000)
+          oscillator.connect(envelope)
+          envelope.connect(this.master)
+          oscillator.start(begin)
+          oscillator.stop(begin + NOTE_MS / 1000 + 0.02)
         }
+      }
+
+      /** Faire tourner le motif jusqu'à l'arrêt. */
+      startLoop() {
+        const settings = readCue()
+        if (!settings.enabled) return
+        this.start()
+        const context = this.context
+        if (context === null) return
+        void context.resume?.()
+        this.master.gain.setTargetAtTime(settings.volume, context.currentTime, 0.02)
+        if (this.timer !== null) return
+        this.nextAt = context.currentTime + 0.05
+        this.timer = setInterval(() => {
+          if (this.context === null) return
+          // On garde une avance d'une période : le navigateur peut être occupé.
+          while (this.nextAt < this.context.currentTime + PERIOD_MS / 1000) {
+            this.schedule(this.nextAt)
+            this.nextAt += PERIOD_MS / 1000
+          }
+        }, 100)
+      }
+
+      /** Couper net : silence immédiat, puis arrêt de la programmation. */
+      stopLoop() {
+        if (this.timer !== null) { clearInterval(this.timer); this.timer = null }
+        if (this.master !== null && this.context !== null) {
+          this.master.gain.cancelScheduledValues?.(this.context.currentTime)
+          this.master.gain.setTargetAtTime(0, this.context.currentTime, 0.01)
+        }
+      }
+
+      /** Jouer un motif une fois, pour le bouton « Écouter ». */
+      preview() {
+        this.start()
+        const context = this.context
+        if (context === null) return
+        void context.resume?.()
+        this.master.gain.setTargetAtTime(readCue().volume, context.currentTime, 0.02)
+        this.schedule(context.currentTime + 0.05)
+        setTimeout(() => { this.stopLoop() }, PERIOD_MS + 120)
       }
 
       /** Fermer le contexte quand la boucle s'arrête. */
       dispose() {
+        this.stopLoop()
         const context = this.context
         this.context = null
+        this.master = null
         if (context !== null && context.state !== 'closed') void context.close().catch(() => {})
       }
     }
@@ -367,6 +422,11 @@ window.__ModuleLoader__.load({
         this.lastEngine = null
         this.finishPlayback = null
         this.cue = new Cue()
+        // Un seul endroit décide du son : la phase publiée par la boucle.
+        this.unsubscribeCue = this.store.subscribe(() => {
+          if (this.store.getSnapshot().phase === 'thinking') this.cue.startLoop()
+          else this.cue.stopLoop()
+        })
       }
 
       /** État courant. */
@@ -582,7 +642,6 @@ window.__ModuleLoader__.load({
         this.expecting = true
         this.lastReply = ''
         this.store.set({ phase: 'thinking', hint: text })
-        this.cue.play()
         try {
           const result = await binding.session.prompt([{ type: 'text', text }], 'queue')
           if (generation !== this.generation) return
@@ -883,7 +942,7 @@ window.__ModuleLoader__.load({
             checked: state.enabled,
             onChange: (event) => { update({ enabled: event.target.checked }) },
           }),
-          'Carillon quand l’agent réfléchit'),
+          'Mélodie pendant que l’agent réfléchit'),
         h('label', { style: label },
           h('span', { style: { minWidth: '7em' } }, 'Volume'),
           h('input', {
@@ -895,9 +954,8 @@ window.__ModuleLoader__.load({
           type: 'button',
           onClick: () => {
             const cue = new Cue()
-            cue.start()
-            cue.play(true)
-            setTimeout(() => { cue.dispose() }, 400)
+            cue.preview()
+            setTimeout(() => { cue.dispose() }, 800)
           },
           style: { alignSelf: 'flex-start', fontSize: '12px', padding: '2px 10px', borderRadius: '6px', cursor: 'pointer' },
         }, 'Écouter'))
