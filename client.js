@@ -655,7 +655,7 @@ window.__ModuleLoader__.load({
       'error.unavailable': 'Le micro exige HTTPS ou la boucle locale.',
       'error.session-introuvable': 'Session introuvable.',
       'error.traitement-echoue': 'Traitement de l’énoncé impossible.',
-      'error.transcription-indisponible': 'La dictée du harnais n’est pas montée : activez Saisie vocale.',
+      'error.transcription-indisponible': 'La Saisie vocale n’est pas montée : activez le plugin Saisie vocale.',
       'error.envoi-refuse': 'L’envoi a été refusé.',
       'error.voix-indisponible': 'Ni service de synthèse ni voix du navigateur.',
       'error.unknown': 'Le micro n’a pas pu démarrer.',
@@ -774,7 +774,7 @@ window.__ModuleLoader__.load({
       'error.unavailable': 'Le micro exige HTTPS ou la boucle locale.',
       'error.session-introuvable': 'Session introuvable.',
       'error.traitement-echoue': 'Traitement de l’énoncé impossible.',
-      'error.transcription-indisponible': 'La dictée du harnais n’est pas montée : activez Saisie vocale.',
+      'error.transcription-indisponible': 'La Saisie vocale n’est pas montée : activez le plugin Saisie vocale.',
       'error.envoi-refuse': 'L’envoi a été refusé.',
       'error.voix-indisponible': 'Ni service de synthèse ni voix du navigateur.',
       'error.unknown': 'Le micro n’a pas pu démarrer.',
@@ -814,9 +814,10 @@ window.__ModuleLoader__.load({
     return {
       // `sessions` porte la session de la boucle (`binding(sessionId)`) et
       // `remote` la Remote de la saisie vocale, dont on lit `.speech`.
-      // Cordis vérifie le nom du service sur la première propriété : déclarer
-      // `remote.speech` ne satisfait pas le garde-fou — il faut `remote`.
-      inject: ['slots', 'locale', 'sessions', 'remote'],
+      // Cordis vérifie l'injection à chaque propriété lue : `remote` autorise
+      // `ctx.remote`, `remote.speech` autorise `.speech` — les deux sont
+      // nécessaires, et aucun des deux ne suffit seul.
+      inject: ['slots', 'locale', 'sessions', 'remote', 'remote.speech'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'fr', FR), 'voice-conversation: libellés fr')
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'voice-conversation: libellés en')
