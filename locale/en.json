@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Conversation mode",
+    "description": "Hands-free conversation: the microphone listens, a pause ends the utterance, the message is sent by itself and the answer is read aloud."
+  }
+}

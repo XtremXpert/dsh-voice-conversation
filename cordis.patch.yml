@@ -1,0 +1,7 @@
+# Le mode conversation : un service de synthèse local que la page Web appelle,
+# et la boucle micro côté navigateur. La config par défaut vit dans
+# lib/config.js ; ne surcharger ici que ce qui diffère de cette machine.
+- insert:
+    - id: voice-conversation
+      name: dsh-voice-conversation
+      config: {}
