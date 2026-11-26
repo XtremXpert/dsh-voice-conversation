@@ -710,12 +710,17 @@ window.__ModuleLoader__.load({
       const stateText = phase === 'off' ? '' : t(stateKey)
       const failed = phase === 'error'
 
+      // La rangée du composeur est partagée avec d'autres plugins : sans
+      // contrainte de largeur, ce bloc poussait le bouton d'auto-review et
+      // finissait par se superposer à lui. `minWidth: 0` + ellipse règle ça.
       return h('div', {
         style: {
-          display: 'flex', alignItems: 'center', gap: '8px',
+          display: 'flex', alignItems: 'center', gap: '6px',
           padding: '0', fontSize: '12px', lineHeight: '18px',
           color: 'var(--dsw-alias-label-secondary)',
+          minWidth: 0, maxWidth: '100%', flex: '0 1 auto', overflow: 'hidden',
         },
+        title: [stateText, hint].filter(Boolean).join(' · '),
       },
       h('button', {
         type: 'button',
@@ -725,7 +730,7 @@ window.__ModuleLoader__.load({
         style: {
           display: 'inline-flex', alignItems: 'center', gap: '6px',
           padding: '2px 10px', borderRadius: '999px', cursor: 'pointer',
-          font: 'inherit', fontSize: '12px',
+          font: 'inherit', fontSize: '12px', flexShrink: 0, whiteSpace: 'nowrap',
           border: `1px solid ${on ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
           background: on ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
           color: on ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
@@ -744,7 +749,14 @@ window.__ModuleLoader__.load({
       }),
       label),
 
-      phase !== 'off' && h('span', { style: failed ? { color: 'var(--dsw-alias-state-error-primary)' } : undefined }, stateText),
+      phase !== 'off' && phase !== 'listening' && h('span', {
+        style: {
+          flexShrink: 1, minWidth: 0, maxWidth: '9em',
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          ...(failed ? { color: 'var(--dsw-alias-state-error-primary)' } : {}),
+        },
+        title: stateText,
+      }, stateText),
 
       (phase === 'speaking' || phase === 'thinking') && h('button', {
         type: 'button',
@@ -752,7 +764,7 @@ window.__ModuleLoader__.load({
         style: {
           font: 'inherit', fontSize: '12px', padding: '1px 8px', borderRadius: '6px', cursor: 'pointer',
           border: '1px solid var(--dsw-alias-border-l1)', background: 'transparent',
-          color: 'var(--dsw-alias-label-secondary)',
+          color: 'var(--dsw-alias-label-secondary)', flexShrink: 0, whiteSpace: 'nowrap',
         },
       }, t('action.interrupt')),
 
@@ -764,13 +776,15 @@ window.__ModuleLoader__.load({
         style: {
           font: 'inherit', fontSize: '12px', padding: '1px 8px', borderRadius: '6px', cursor: 'pointer',
           border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
+          flexShrink: 0,
         },
       }, '✕'),
 
       hint !== '' && h('span', {
         style: {
           color: failed ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)',
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '38em',
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          flexShrink: 1, minWidth: 0, maxWidth: '18em',
         },
         title: hint,
       }, hint))
