@@ -160,6 +160,54 @@ window.__ModuleLoader__.load({
      * `level()` sert au VAD : l'analyseur lit le signal sans toucher au
      * MediaRecorder, donc la détection ne coupe pas l'enregistrement.
      */
+    /**
+     * Repère sonore de réflexion : deux notes brèves, très douces.
+     *
+     * Pendant que l'agent réfléchit, le micro est fermé et rien ne bouge à
+     * l'écran : sans repère, on ne sait pas si le message est parti. Le son est
+     * synthétisé (aucun fichier), à faible volume, et se tait dès la réponse.
+     */
+    class Cue {
+      constructor() {
+        this.context = null
+      }
+
+      /** Ouvrir le contexte au premier geste de l'utilisateur. */
+      start() {
+        const Context = window.AudioContext ?? window.webkitAudioContext
+        if (Context === undefined || this.context !== null) return
+        try { this.context = new Context() } catch { this.context = null }
+      }
+
+      /** Deux notes montantes, 90 ms chacune. */
+      play() {
+        const context = this.context
+        if (context === null || context.state === 'closed') return
+        void context.resume?.()
+        const now = context.currentTime
+        for (const [freq, offset] of [[660, 0], [990, 0.11]]) {
+          const oscillator = context.createOscillator()
+          const gain = context.createGain()
+          oscillator.type = 'sine'
+          oscillator.frequency.value = freq
+          gain.gain.setValueAtTime(0, now + offset)
+          gain.gain.linearRampToValueAtTime(0.06, now + offset + 0.012)
+          gain.gain.exponentialRampToValueAtTime(0.0005, now + offset + 0.09)
+          oscillator.connect(gain)
+          gain.connect(context.destination)
+          oscillator.start(now + offset)
+          oscillator.stop(now + offset + 0.1)
+        }
+      }
+
+      /** Fermer le contexte quand la boucle s'arrête. */
+      dispose() {
+        const context = this.context
+        this.context = null
+        if (context !== null && context.state !== 'closed') void context.close().catch(() => {})
+      }
+    }
+
     class Capture {
       constructor() {
         this.stream = null
@@ -296,6 +344,7 @@ window.__ModuleLoader__.load({
         this.generation = 0
         this.lastEngine = null
         this.finishPlayback = null
+        this.cue = new Cue()
       }
 
       /** État courant. */
@@ -310,6 +359,7 @@ window.__ModuleLoader__.load({
       /** Démarrer : s'abonner au journal de la session, puis écouter. */
       async start() {
         if (this.#binding() === undefined) { this.#fail('session-introuvable'); return }
+        this.cue.start()
         this.#watchEvents()
         await this.#listen()
       }
@@ -325,6 +375,7 @@ window.__ModuleLoader__.load({
         this.unsubscribe?.()
         this.unsubscribe = null
         this.store.set({ phase: 'off', hint: '', level: 0 })
+        this.cue.dispose()
       }
 
       /** Interrompre la voix de l'agent et reprendre l'écoute (barge-in). */
@@ -509,6 +560,7 @@ window.__ModuleLoader__.load({
         this.expecting = true
         this.lastReply = ''
         this.store.set({ phase: 'thinking', hint: text })
+        this.cue.play()
         try {
           const result = await binding.session.prompt([{ type: 'text', text }], 'queue')
           if (generation !== this.generation) return
