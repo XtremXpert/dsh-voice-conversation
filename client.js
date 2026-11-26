@@ -172,30 +172,32 @@ window.__ModuleLoader__.load({
     const CUE_DEFAULTS = { enabled: true, volume: 0.12 }
 
     /**
-     * Mélodie de réflexion : une petite boucle électronique de 8,6 s.
+     * Le son de la réflexion : trois couches, comme un cerveau qui travaille.
      *
-     * Trois notes espacées ne faisaient pas une mélodie. Celle-ci est une
-     * phrase complète en do majeur — quatre mesures, accord de tonique, de
-     * dominante, de relative mineure et de sous-dominante — jouée par deux
-     * voix seulement : un lead triangulaire et une basse sinusoïdale. Le
-     * tempo est celui d'un menu : ça tourne sans jamais presser.
+     * - un **grouillement** de doubles-croches, dense et très bas : l'énergie ;
+     * - une **basse** pulsée sur les temps forts : le pouls ;
+     * - une **ligne lente** par-dessus : l'intelligence, ce qui empêche
+     *   l'ensemble de n'être qu'un rouage.
+     *
+     * Huit mesures en do majeur, tout est déterministe — pas de hasard, sinon
+     * la boucle ne se refermerait jamais — et le moteur se règle sur la phase :
+     * transcription allégée, rédaction complète, silence dès la parole.
      */
-    const STEP_MS = Math.round(60_000 / 112 / 2) // une croche à 112 bpm
-    const PERIOD_MS = 32 * STEP_MS // quatre mesures, boucle exacte
+    const BEAT_MS = Math.round(60_000 / 112)
+    const STEP_MS = Math.round(BEAT_MS / 4) // double-croche
+    const BAR_STEPS = 16
+    const BARS = 8
+    const PERIOD_MS = BARS * BAR_STEPS * STEP_MS
 
-    /** Lead : [croche, note MIDI, longueur en croches]. */
-    const LEAD = [
-      [0, 76, 1], [1, 79, 1], [2, 84, 1], [3, 83, 1], [4, 81, 2], [6, 79, 2],
-      [8, 74, 1], [9, 79, 1], [10, 83, 1], [11, 81, 1], [12, 79, 2], [14, 78, 2],
-      [16, 72, 1], [17, 76, 1], [18, 81, 1], [19, 79, 1], [20, 76, 2], [22, 74, 2],
-      [24, 77, 1], [25, 81, 1], [26, 84, 1], [27, 81, 1], [28, 79, 1], [29, 77, 1], [30, 74, 2],
+    /** Accords de la boucle : C, G, Am, F, C, G, F, G. */
+    const CHORDS = [
+      [60, 64, 67], [59, 62, 67], [57, 60, 64], [53, 57, 60],
+      [60, 64, 67], [59, 62, 67], [53, 57, 60], [59, 62, 67],
     ]
-
-    /** Basse : [croche, note MIDI, longueur en croches]. */
-    const BASS = [
-      [0, 48, 4], [4, 48, 4], [8, 43, 4], [12, 43, 4],
-      [16, 45, 4], [20, 45, 4], [24, 41, 4], [28, 41, 4],
-    ]
+    const BASS_ROOTS = [36, 31, 33, 29, 36, 31, 29, 31]
+    const LEAD_LINE = [72, 74, 76, 72, 79, 78, 77, 74]
+    /** Contour du grouillement : indice dans les tons de l'accord. */
+    const PATTERN = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 3]
 
     /** Fréquence d'une note MIDI. */
     function midiToHz(midi) {
@@ -222,6 +224,7 @@ window.__ModuleLoader__.load({
         this.master = null
         this.timer = null
         this.nextAt = 0
+        this.mode = null
       }
 
       /** Ouvrir le contexte au premier geste de l'utilisateur. */
@@ -265,27 +268,40 @@ window.__ModuleLoader__.load({
         oscillator.stop(begin + duration + 0.02)
       }
 
-      /** Programmer un motif à l'instant `at`. */
-      schedule(at) {
+      /** Programmer une mesure entière à l'instant `at`. */
+      schedule(at, mode) {
         const context = this.context
-        if (context === null || this.master === null) return
+        if (context === null) return
         const step = STEP_MS / 1000
-        // Lead : triangle, attaque nette, extinction douce, un peu de brillance.
-        for (const [at_step, midi, length] of LEAD) {
-          const begin = at + at_step * step
-          const duration = length * step * 1.35
-          this.tone(begin, midiToHz(midi), duration, 'triangle', 1)
-          this.tone(begin, midiToHz(midi) * 2, duration, 'sine', 0.18)
-        }
-        // Basse : sinusoïde tenue, une octave sous le lead.
-        for (const [at_step, midi, length] of BASS) {
-          const begin = at + at_step * step
-          this.tone(begin, midiToHz(midi), length * step * 0.95, 'sine', 1.1, 1.4)
+        const beat = BEAT_MS / 1000
+        const light = mode === 'light'
+        for (let bar = 0; bar < BARS; bar += 1) {
+          const at0 = at + bar * BAR_STEPS * step
+          const [root, third, fifth] = CHORDS[bar]
+          const tones = [root + 12, third + 12, fifth + 12, root + 24]
+          for (let index = 0; index < PATTERN.length; index += 1) {
+            if (light && index % 2 === 1) continue
+            const accent = index % 4 === 0 ? 0.28 : 0.18
+            this.tone(at0 + index * step, midiToHz(tones[PATTERN[index]]), step * 1.6, 'triangle', accent, 12)
+          }
+          // basse : deux temps tenus
+          for (const offset of [0, 2]) {
+            this.tone(at0 + offset * beat, midiToHz(BASS_ROOTS[bar]), beat * 1.8, 'sine', light ? 0.6 : 0.9, 2.2)
+          }
+          if (light) continue
+          // étincelles hautes, fixes, une demi-mesure chacune
+          this.tone(at0 + 0.5 * beat, midiToHz(root + 36), step * 1.2, 'sine', 0.25, 16)
+          this.tone(at0 + 2.75 * beat, midiToHz(fifth + 36), step * 1.2, 'sine', 0.25, 16)
+          // ligne lente : une note par mesure
+          this.tone(at0, midiToHz(LEAD_LINE[bar]), BAR_STEPS * step * 0.9, 'triangle', 0.35, 2.0)
         }
       }
 
-      /** Faire tourner le motif jusqu'à l'arrêt. */
-      startLoop() {
+      /**
+       * Faire tourner la boucle dans un mode donné.
+       * @param {'full'|'light'} mode rédaction complète ou transcription allégée
+       */
+      startLoop(mode = 'full') {
         const settings = readCue()
         if (!settings.enabled) return
         this.start()
@@ -293,13 +309,16 @@ window.__ModuleLoader__.load({
         if (context === null) return
         void context.resume?.()
         this.master.gain.setTargetAtTime(settings.volume, context.currentTime, 0.02)
-        if (this.timer !== null) return
-        this.nextAt = context.currentTime + 0.05
+        if (this.timer !== null && this.mode === mode) return
+        // Un changement de mode repart du début : les couches changent à la
+        // mesure suivante, pas dix-sept secondes plus tard.
+        if (this.timer !== null) { clearInterval(this.timer); this.timer = null }
+        this.mode = mode
+        this.nextAt = Math.max(this.nextAt, context.currentTime + 0.05)
         this.timer = setInterval(() => {
           if (this.context === null) return
-          // On garde une avance d'une période : le navigateur peut être occupé.
           while (this.nextAt < this.context.currentTime + PERIOD_MS / 1000) {
-            this.schedule(this.nextAt)
+            this.schedule(this.nextAt, this.mode)
             this.nextAt += PERIOD_MS / 1000
           }
         }, 100)
@@ -321,7 +340,7 @@ window.__ModuleLoader__.load({
         if (context === null) return
         void context.resume?.()
         this.master.gain.setTargetAtTime(readCue().volume, context.currentTime, 0.02)
-        this.schedule(context.currentTime + 0.05)
+        this.schedule(context.currentTime + 0.05, 'full')
         setTimeout(() => { this.stopLoop() }, PERIOD_MS + 120)
       }
 
@@ -474,7 +493,9 @@ window.__ModuleLoader__.load({
         this.cue = new Cue()
         // Un seul endroit décide du son : la phase publiée par la boucle.
         this.unsubscribeCue = this.store.subscribe(() => {
-          if (this.store.getSnapshot().phase === 'thinking') this.cue.startLoop()
+          const phase = this.store.getSnapshot().phase
+          if (phase === 'thinking') this.cue.startLoop('full')
+          else if (phase === 'transcribing') this.cue.startLoop('light')
           else this.cue.stopLoop()
         })
       }
