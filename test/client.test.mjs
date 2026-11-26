@@ -25,7 +25,7 @@ const plugin = module.factory((id) => {
 
 assert.deepEqual(plugin.inject, ['slots', 'locale', 'sessions', 'remote', 'remote.speech'])
 assert.equal(typeof plugin.apply, 'function')
-const { cleanSpeech, capText, splitForSpeech, pickSpeechVoice, encodeWave, toBase64 } = plugin.__test
+const { cleanSpeech, capText, splitForSpeech, pickSpeechVoice, encodeWave, toBase64, looksLikeSpeech } = plugin.__test
 
 test('cleanSpeech retire ce que la page ne doit pas lire', () => {
   const spoken = cleanSpeech('# Titre\n\n```js\nconst a = 1\n```\n\nVoir [le journal](https://exemple.test).')
@@ -74,4 +74,13 @@ test('encodeWave produit un WAV PCM16 16 kHz mono', () => {
   for (let at = 0; at < samples.length; at += 1) peak = Math.max(peak, Math.abs(view.getInt16(44 + at * 2, true)))
   assert.ok(peak > 15000, `le signal est encodé (crête ${peak})`)
   assert.equal(toBase64(wav).length, Math.ceil(wav.length / 3) * 4)
+})
+
+test('un bruit transcrit en langue étrangère ne devient pas un message', () => {
+  // Cas réel : bruit de fond, Whisper hallucine « самого Maurice ».
+  assert.equal(looksLikeSpeech('самого Maurice'), false)
+  assert.equal(looksLikeSpeech('你好'), false)
+  assert.equal(looksLikeSpeech(''), false)
+  assert.equal(looksLikeSpeech('Bonjour, ceci est un essai.'), true)
+  assert.equal(looksLikeSpeech('Oui.'), true)
 })

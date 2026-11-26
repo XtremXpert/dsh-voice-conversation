@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
       /** Silence qui clôt l'énoncé. */
       endSilenceMs: 900,
       /** Une toux ou un clic ne déclenche pas un tour. */
-      minSpeechMs: 350,
+      minSpeechMs: 600,
       /** Sans un mot, on redonne la parole au lieu d'attendre indéfiniment. */
       noSpeechMs: 15000,
       /** Silence au-delà duquel on oublie un énoncé avorté (bruit seul). */
@@ -413,8 +413,9 @@ window.__ModuleLoader__.load({
               }
               const text = await this.#transcribe(wav, generation)
               if (text === null || generation !== this.generation) return
-              if (text === '') {
-                this.store.set({ phase: 'listening', hint: this.translate('hint.nothingHeard', 'Rien entendu.') })
+              if (text === '' || !looksLikeSpeech(text)) {
+                console.debug('[conv] énoncé rejeté', JSON.stringify(text).slice(0, 80))
+                this.store.set({ phase: 'listening', hint: this.translate('hint.noise', 'Bruit ignoré.') })
                 continue
               }
               await this.#send(text, generation)
@@ -626,6 +627,22 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Un texte prononçable : au moins deux lettres latines. Whisper, sur du
+     * bruit seul, invente des phrases — parfois en cyrillique ou en chinois.
+     * Envoyer cela à la session, c'est parler à la place de l'humain.
+     * @param {string} text transcription brute
+     */
+    function looksLikeSpeech(text) {
+      const value = String(text ?? '')
+      const latin = value.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g)?.length ?? 0
+      const foreign = value.match(/[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/g)?.length ?? 0
+      if (latin < 2) return false
+      // Un énoncé français peut citer un mot étranger ; une hallucination de
+      // bruit est surtout étrangère. On refuse quand l'autre écriture domine.
+      return foreign < 2 || foreign < latin / 2
+    }
+
     function messageOf(error) {
       return error instanceof Error ? error.message : String(error)
     }
@@ -667,6 +684,7 @@ window.__ModuleLoader__.load({
       'error.voix-indisponible': 'Ni service de synthèse ni voix du navigateur.',
       'error.unknown': 'Le micro n’a pas pu démarrer.',
       'hint.nothingHeard': 'Rien entendu.',
+      'hint.noise': 'Bruit ignoré.',
       'hint.noReply': 'Réponse vide.',
     }
 
@@ -786,6 +804,7 @@ window.__ModuleLoader__.load({
       'error.voix-indisponible': 'Ni service de synthèse ni voix du navigateur.',
       'error.unknown': 'Le micro n’a pas pu démarrer.',
       'hint.nothingHeard': 'Rien entendu.',
+      'hint.noise': 'Bruit ignoré.',
       'hint.noReply': 'Réponse vide.',
       'hint.truncated': 'Réponse longue : la voix s’est arrêtée, la suite est à l’écran.',
     }
@@ -814,6 +833,7 @@ window.__ModuleLoader__.load({
       'error.voix-indisponible': 'Neither the speech service nor a browser voice is available.',
       'error.unknown': 'The microphone could not start.',
       'hint.nothingHeard': 'Nothing heard.',
+      'hint.noise': 'Background noise ignored.',
       'hint.noReply': 'Empty answer.',
       'hint.truncated': 'Long answer: the voice stopped, the rest is on screen.',
     }
@@ -871,7 +891,7 @@ window.__ModuleLoader__.load({
         }, VoiceBar))
       },
       // Les fonctions pures sont exportées pour les tests hors navigateur.
-      __test: { cleanSpeech, capText, splitForSpeech, pickSpeechVoice, encodeWave, toBase64 },
+      __test: { cleanSpeech, capText, splitForSpeech, pickSpeechVoice, encodeWave, toBase64, looksLikeSpeech },
     }
   },
 })
